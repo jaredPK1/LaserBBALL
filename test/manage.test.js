@@ -132,3 +132,22 @@ test('trade grades: before vs after for both sides, letter grades', async () => 
   ] }, '1': { transaction: [{ transaction_key: 'old', type: 'trade', status: 'successful', timestamp: '1000' }, { players: {} }] }, count: 2 } }] } };
   assert.deepEqual(parseTrades(tx, Date.now() - 864e5).map(t => [t.id, t.moves[0].to]), [['tk1', 'A']]);
 });
+
+test('lineup: an injured starter with nobody to replace him is left alone, no warning', async () => {
+  const { bestLineup } = await import('../server/lineup.js');
+  const P = (name, slot, pos, status = '', v = 1) => ({ key: name, name, slot, pos, displayPos: pos.join(','), status, v });
+  // Kawhi (O) at SG; the only bench players have no game tonight
+  const roster = [
+    P('Kawhi', 'SG', ['SG', 'SF'], 'O'), P('A', 'PG', ['PG']), P('B', 'C', ['C']),
+    P('Idle1', 'BN', ['SG']), P('Idle2', 'BN', ['PG']),
+  ];
+  const noGame = new Set(['Idle1', 'Idle2']);
+  const plan = bestLineup(roster, { plays: p => !noGame.has(p.name), value: p => p.v });
+  assert.deepEqual(plan.moves, [], 'benching him gains nothing');
+  assert.deepEqual(plan.idleStarters, [], 'so no warning either');
+  assert.equal(plan.lineup.find(p => p.name === 'Kawhi').slot, 'SG');
+  // Once a bench player has a game, it's worth doing and flagged
+  const plan2 = bestLineup(roster, { plays: p => p.name !== 'Idle2', value: p => p.v });
+  assert.ok(plan2.moves.some(m => m.name === 'Idle1' && m.to !== 'BN'), JSON.stringify(plan2.moves));
+  assert.ok(plan2.idleStarters.includes('Kawhi'));
+});

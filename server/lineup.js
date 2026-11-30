@@ -56,14 +56,22 @@ export function bestLineup(players, { plays, value }) {
       }
     }
   }
+  // Only worth changing if it actually starts someone who plays: a bench
+  // player moving in. Benching an injured or idle starter with nobody to
+  // replace him changes nothing (and the bench may have no room), so then the
+  // lineup stays as it is and nothing is flagged.
+  const willPlay = new Set(cand.map(p => p.key));
+  const worthIt = pool.some(p => p.slot === 'BN' && willPlay.has(p.key) && target.get(p.key) !== 'BN');
+  if (!worthIt) for (const p of pool) target.set(p.key, p.slot);
   const moves = pool.filter(p => p.slot !== target.get(p.key))
     .map(p => ({ key: p.key, name: p.name, from: p.slot, to: target.get(p.key), plays: plays(p), status: p.status }));
   return {
     lineup: pool.map(p => ({ key: p.key, name: p.name, pos: p.displayPos, status: p.status, plays: plays(p), slot: target.get(p.key) })),
     moves,
     starters: [...target.values()].filter(s => s !== 'BN').length,
-    // Starters today who won't play (out or no game): what the current lineup wastes
-    idleStarters: pool.filter(p => p.slot !== 'BN' && !(plays(p) && !OUT.has(p.status))).map(p => p.name),
+    // Starters who won't play (out or no game) and could be replaced: what the
+    // current lineup wastes. Empty when nobody is available to take the spot.
+    idleStarters: worthIt ? pool.filter(p => p.slot !== 'BN' && !(plays(p) && !OUT.has(p.status))).map(p => p.name) : [],
     benchedPlaying: cand.filter(p => target.get(p.key) === 'BN').map(p => p.name),
   };
 }
