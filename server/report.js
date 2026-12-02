@@ -169,7 +169,19 @@ export async function buildReport(req, res, lineup, { team } = {}) {
   if (lu) embeds.push({ title: `Tomorrow’s lineup (${DAY(addDays(today, 1))})`, description: lu });
 
   const watch = [];
-  if (swing.length) watch.push(`**Swing categories:** ${swing.join(', ')}. Adds and starts should target these.`);
+  const plan = proj.plan;
+  if (plan) {
+    const t = plan.target.slice(0, 3).map(x => x.name);
+    const gp = [
+      t.length ? `chase **${t.join(', ')}**` : null,
+      plan.concede.length ? `concede ${plan.concede.join(', ')}` : null,
+      plan.locked.length ? `${plan.locked.join(', ')} safe` : null,
+    ].filter(Boolean);
+    if (gp.length) watch.push(`**Game plan:** ${gp.join(' · ')}.`);
+    if (plan.chase.length) watch.push(`**Behind in ${plan.chase.join(', ')}:** boom-or-bust players help there. ${plan.protect.length ? `Ahead in ${plan.protect.join(', ')}: steady players protect it.` : ''}`.trim());
+    const back = (proj.players.me || []).filter(p => p.returnDate);
+    if (back.length) watch.push(`**Coming back:** ${back.map(p => `${p.name} (~${DAY(p.returnDate)} ${Number(p.returnDate.slice(8))})`).join(', ')}. Counted at reduced minutes for 3 games; activate from IL when cleared.`);
+  } else if (swing.length) watch.push(`**Swing categories:** ${swing.join(', ')}. Adds and starts should target these.`);
   watch.push(`**Games left:** you ${gl(proj.players.me)}, them ${gl(proj.players.opp)}.`);
   if (adds != null) watch.push(`**Adds:** ${adds} of 4 used this ${isExtended(proj) ? 'matchup (no reset mid-matchup)' : 'week'}.`);
   if (hurt.length) watch.push(`**Injuries:** ${hurt.map(p => `${p.name} (${p.status})`).join(', ')}`);

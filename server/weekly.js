@@ -7,6 +7,7 @@ import { gamesBetween, etDate, addDays, nbaTeam, normName } from './nba.js';
 import { loadPool } from './espn.js';
 import { CATS, yahooLine, roster, weekBounds, matchupBounds } from './gamenight.js';
 import { storeConfigured, listJson } from './store.js';
+import { injuryReport, RETURN_ODDS, RAMP } from './injuries.js';
 import { computeValues, availability as durability } from '../src/draft/engine.js';
 
 const ACTIVE_SLOTS = 10;   // PG,SG,G,SF,PF,F,C,C,Util,Util
@@ -31,18 +32,21 @@ export const phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
 
 // Rough single-game spread: ~40% of the mean plus a Poisson floor, which keeps
 // low-volume stats like steals and blocks appropriately noisy
-export const gameVar = m => (0.4 * m) ** 2 + m;
+// vol: the player's own streakiness (1 = typical, from ESPN's recent splits)
+export const gameVar = (m, vol = 1) => (0.4 * vol * m) ** 2 + m;
 
 // Rank players for "who starts when more than 10 play tonight"
 const startValue = r => r.pts + 1.2 * r.reb + 1.5 * r.ast + 3 * r.stl + 3 * r.blk + r.tpm - r.to;
 
 // Sum of expected stats and variances over the days left, filling at most 10
 // active slots per day with the most valuable available players (positions
-// ignored). Each player: { id, rates, team, avail (0..1), from, until }.
+// ignored). Each player: { id, rates, team, avail (0..1), from, until, vol,
+// ramp: { games, factor } for a player coming back on a minutes limit }.
 export function projectRemaining(players, gamesByTeam, dates) {
   const mean = Object.fromEntries(KEYS.map(k => [k, 0]));
   const vars = Object.fromEntries(KEYS.map(k => [k, 0]));
   const gamesUsed = new Map();
+  const played = new Map();
   for (const d of dates) {
     const playing = players
       .filter(p => p.avail > 0 && (!p.from || d >= p.from) && (!p.until || d <= p.until) && gamesByTeam[p.team]?.has(d))
@@ -50,15 +54,18 @@ export function projectRemaining(players, gamesByTeam, dates) {
       .slice(0, ACTIVE_SLOTS);
     for (const p of playing) {
       gamesUsed.set(p.id, (gamesUsed.get(p.id) || 0) + p.avail);
+      const n = played.get(p.id) || 0;
+      played.set(p.id, n + 1);
+      const f = p.ramp && n < p.ramp.games ? p.ramp.factor : 1;
       for (const k of KEYS) {
-        const m = p.rates[k] || 0;
+        const m = (p.rates[k] || 0) * f;
         mean[k] += p.avail * m;
-        vars[k] += p.avail * gameVar(m);
+        vars[k] += p.avail * gameVar(m, p.vol || 1);
       }
       // Shooting luck: makes vary binomially around the attempt volume
       for (const [mk, ak] of [['fgm', 'fga'], ['ftm', 'fta']]) {
-        const a = p.rates[ak] || 0;
-        const pct = a > 0 ? (p.rates[mk] || 0) / a : 0;
+        const a = (p.rates[ak] || 0) * f;
+        const pct = a > 0 ? (p.rates[mk] || 0) * f / a : 0;
         vars[`${mk}_shot`] = (vars[`${mk}_shot`] || 0) + p.avail * a * pct * (1 - pct) * 1.5;
       }
     }
@@ -69,7 +76,7 @@ export function projectRemaining(players, gamesByTeam, dates) {
 // Win probability for each category given current totals + projected rest-of-week
 export function categoryOdds(cur, me, opp) {
   return CATS.map(cat => {
-    let mineNow, oppNow, mineEnd, oppEnd, sd;
+    let mineNow, oppNow, mineEnd, oppEnd, sd, att = null;
     if (cat.pct) {
       const [mk, ak] = cat.pct;
       const mm = cur.me[mk] + me.mean[mk], ma = cur.me[ak] + me.mean[ak];
@@ -77,6 +84,7 @@ export function categoryOdds(cur, me, opp) {
       mineNow = cur.me[ak] ? cur.me[mk] / cur.me[ak] : null;
       oppNow = cur.opp[ak] ? cur.opp[mk] / cur.opp[ak] : null;
       mineEnd = ma ? mm / ma : 0;
+      att = ma;
       oppEnd = oa ? om / oa : 0;
       const sm = ma ? Math.sqrt(me.vars[`${mk}_shot`] || 0) / ma : 0;
       const so = oa ? Math.sqrt(opp.vars[`${mk}_shot`] || 0) / oa : 0;
@@ -89,8 +97,58 @@ export function categoryOdds(cur, me, opp) {
     }
     const edge = cat.low ? oppEnd - mineEnd : mineEnd - oppEnd;
     const p = sd > 1e-9 ? phi(edge / sd) : edge > 0 ? 1 : edge < 0 ? 0 : 0.5;
-    return { id: cat.id, name: cat.name, low: !!cat.low, pct: !!cat.pct, mineNow, oppNow, mineEnd, oppEnd, winProb: p, verdict: verdict(p) };
+    return { id: cat.id, name: cat.name, low: !!cat.low, pct: !!cat.pct, mineNow, oppNow, mineEnd, oppEnd, winProb: p, verdict: verdict(p),
+      k: cat.k || null, keys: cat.pct || null, sd, z: sd > 1e-9 ? edge / sd : null, att };
   });
+}
+
+// ── Game plan ────────────────────────────────────────────────────────────────
+// Every category counts in the standings, so the goal is the most expected
+// category wins. For each category: how much one more game of production
+// moves its win chance (leverage), and whether more randomness helps (behind:
+// a boom-or-bust night is your way back) or hurts (ahead: steady protects it).
+const pdf = z => Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);
+// A typical starter's game, to put categories on one scale
+const TYPICAL = { pts: 15, reb: 6, ast: 3.5, stl: 1, blk: 0.7, tpm: 1.7, to: 1.8, fgm: 5.6, fga: 12, ftm: 2.4, fta: 3 };
+
+// Change in expected category wins from one game of this player
+export function matchupValue(rates, cats, vol = 1) {
+  let v = 0;
+  for (const c of cats) {
+    if (c.z == null || !(c.sd > 1e-9)) continue;
+    const f = pdf(c.z);
+    const varGain = -c.z * f / (2 * c.sd * c.sd); // per unit of added variance
+    if (c.keys) {
+      const [mk, ak] = c.keys;
+      if (!c.att) continue;
+      const m = rates[mk] || 0, a = rates[ak] || 0;
+      v += f / c.sd * ((m - c.mineEnd * a) / c.att);
+      const pct = a > 0 ? m / a : 0;
+      v += varGain * (a * pct * (1 - pct) * 1.5) / (c.att * c.att);
+    } else if (c.k) {
+      const m = rates[c.k] || 0;
+      v += f / c.sd * m * (c.low ? -1 : 1);
+      v += varGain * gameVar(m, vol);
+    }
+  }
+  return v;
+}
+
+export function gamePlan(cats) {
+  const rows = cats.map(c => {
+    let lev = 0;
+    if (c.z != null && c.sd > 1e-9) {
+      const shift = c.keys ? (c.att ? (TYPICAL[c.keys[1]] * 0.05) / c.att : 0) : TYPICAL[c.k] || 0;
+      lev = pdf(c.z) / c.sd * shift;
+    }
+    return { name: c.name, p: c.winProb, leverage: Math.round(lev * 1000) / 1000, wantVariance: c.z != null && c.z < -0.25 && c.winProb > 0.08 };
+  });
+  const concede = rows.filter(r => r.p < 0.1).map(r => r.name);
+  const locked = rows.filter(r => r.p > 0.9).map(r => r.name);
+  const target = rows.filter(r => r.p >= 0.1 && r.p <= 0.9).sort((a, b) => b.leverage - a.leverage);
+  const chase = rows.filter(r => r.wantVariance).map(r => r.name);
+  const protect = rows.filter(r => r.p >= 0.6 && r.p <= 0.9).map(r => r.name);
+  return { target, concede, locked, chase, protect };
 }
 
 const verdict = p => (p >= 0.85 ? 'locked' : p >= 0.6 ? 'leaning' : p > 0.4 ? 'swing' : p > 0.15 ? 'behind' : 'gone');
@@ -237,16 +295,30 @@ export async function managerProfiles() {
   return prof;
 }
 
+// A player who's out now but has an expected return date inside the matchup
+// counts from that date: discounted for the date slipping, and at reduced
+// production for his first games back (minutes limit). Assumes you'll
+// activate him from IL when he's back.
+export function returning(p, injuries, from, end) {
+  if (availability(p) > 0) return {};
+  const inj = injuries?.get?.(normName(p.name));
+  // Parked on IL but no longer listed as out: ready to activate tomorrow
+  const back = inj?.returnDate || (IL_SLOTS.has(p.slot) && !OUT.has(p.status) && !inj ? addDays(etDate(), 1) : null);
+  if (!back || back > end) return {};
+  return { avail: RETURN_ODDS, from: back > from ? back : from, ramp: RAMP, returnDate: back };
+}
+
 // Everything both endpoints need about this week's matchup
 async function weekState(req, res) {
   const ctx = await myContext(req, res);
   if (!ctx.teamKey) throw Object.assign(new Error('Could not find your team in this league'), { status: 404 });
   const week = Number(req.query.week) || ctx.currentWeek;
   const today = etDate();
-  const [matchupData, nbaWeek, espn] = await Promise.all([
+  const [matchupData, nbaWeek, espn, injuries] = await Promise.all([
     yget(req, res, `team/${ctx.teamKey}/matchups;weeks=${week}`),
     weekBounds(req, res, week),
     espnRates(),
+    injuryReport(),
   ]);
   const mt = merge(matchupData.fantasy_content.team.slice(1));
   const matchup = each(mt.matchups, 'matchup')[0] || {};
@@ -271,7 +343,7 @@ async function weekState(req, res) {
   const w = realWeight(ctx.currentWeek);
   const toPlayer = (p, extra = {}) => {
     const r = ratesFor(p, espn, w);
-    return { id: p.key, name: p.name, team: nbaTeam(p.team), pos: p.displayPos || p.pos?.join(','), posList: p.pos || [], stats: p.stats, slot: p.slot, status: p.status, rates: r.rates, src: r.src, avail: availability(p), ...extra };
+    return { id: p.key, name: p.name, team: nbaTeam(p.team), pos: p.displayPos || p.pos?.join(','), posList: p.pos || [], stats: p.stats, slot: p.slot, status: p.status, rates: r.rates, src: r.src, avail: availability(p), vol: espn.get(normName(p.name))?.vol || 1, ...returning(p, injuries, startDay, bounds.end), ...extra };
   };
   return {
     ctx, week, bounds, today, startDay, espn, w,
@@ -294,6 +366,8 @@ export async function weekProjection(req, res) {
   const scout = st.oppNick ? profiles[st.oppNick] || null : null;
   const players = (list, proj) => list.map(p => ({
     name: p.name, team: p.team, pos: p.pos, slot: p.slot, status: p.status, src: p.src,
+    vol: p.vol, returnDate: p.returnDate || null,
+    matchValue: Math.round(matchupValue(p.rates, odds, p.vol) * 1000) / 1000,
     gamesLeft: st.dates.filter(d => st.gamesByTeam[p.team]?.has(d)).length,
     gamesCounted: Math.round((proj.gamesUsed.get(p.id) || 0) * 10) / 10,
   }));
@@ -302,10 +376,18 @@ export async function weekProjection(req, res) {
     me: { name: st.me?.name, key: st.me?.key }, opp: st.opp ? { name: st.opp.name, manager: st.oppNick, key: st.opp.key } : null,
     categories: odds,
     expectedWins: expectedWins(odds),
+    plan: gamePlan(odds),
     scouting: scout,
     players: { me: players(st.mine, meProj), opp: players(st.theirs, oppProj) },
     unrated: [...st.mine, ...st.theirs].filter(p => p.src === 'none').map(p => p.name),
   };
+}
+
+// Current category odds and the matchup window, for the lineup setter
+export async function liveOdds(req, res) {
+  const st = await weekState(req, res);
+  const odds = categoryOdds(st.cur, projectRemaining(st.mine, st.gamesByTeam, st.dates), projectRemaining(st.theirs, st.gamesByTeam, st.dates));
+  return { start: st.bounds.start, end: st.bounds.end, odds, espn: st.espn, w: st.w };
 }
 
 // Adds made this week, from Yahoo's team metadata (null if Yahoo doesn't say)

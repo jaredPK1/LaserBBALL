@@ -114,6 +114,8 @@ export default function ThisWeek() {
         {week.unrated?.length > 0 && ` No stats yet for ${week.unrated.join(', ')}.`}
       </p>
 
+      {week.plan && <GamePlan plan={week.plan} players={week.players} />}
+
       {week.opp && (
         <section className="card">
           <h3>Scouting: {week.opp.manager || week.opp.name}</h3>
@@ -202,6 +204,52 @@ export default function ThisWeek() {
           )}
       </section>
     </div>
+  );
+}
+
+// What to chase, what to let go, and when randomness is your friend
+function GamePlan({ plan, players }) {
+  const mine = (players?.me || []).filter(p => !['IL', 'IL+', 'IL+LT', 'NA'].includes(p.slot) || p.returnDate);
+  const ranked = [...mine].filter(p => p.matchValue != null).sort((a, b) => b.matchValue - a.matchValue);
+  const back = mine.filter(p => p.returnDate);
+  const tag = v => (v >= 1.2 ? <span className="tag tag-gold">Boom/bust</span> : v <= 0.85 ? <span className="tag">Steady</span> : null);
+  return (
+    <section className="card">
+      <h3>Game plan</h3>
+      <p>
+        {plan.target.length > 0 && <><b>Chase:</b> {plan.target.slice(0, 4).map(t => <span key={t.name} className="tag tag-gold">{t.name} {Math.round(t.p * 100)}%</span>)} </>}
+        {plan.concede.length > 0 && <><b>Concede:</b> {plan.concede.map(n => <span key={n} className="tag tag-red">{n}</span>)} </>}
+        {plan.locked.length > 0 && <><b>Safe:</b> {plan.locked.map(n => <span key={n} className="tag tag-green">{n}</span>)}</>}
+      </p>
+      <p className="settings-note">
+        Chase = where one more good game moves the odds most, in order. Conceded categories are too far gone to be worth chasing:
+        ignore them when picking adds and starts.
+        {plan.chase.length > 0 && <> You’re <b>behind in {plan.chase.join(', ')}</b>: boom-or-bust players give you a shot there.</>}
+        {plan.protect.length > 0 && <> You’re <b>ahead in {plan.protect.join(', ')}</b>: steady players protect that.</>}
+      </p>
+      {back.length > 0 && (
+        <p className="notice action">
+          <b>Coming back:</b> {back.map(p => `${p.name} (~${dayLabel(p.returnDate)})`).join(', ')}. Projected from that date at 75% for his first 3 games (minutes limit), with some risk the date slips. Activate him when he’s cleared.
+        </p>
+      )}
+      {ranked.length > 0 && (
+        <div className="table-wrap">
+          <table className="gn-cats">
+            <thead><tr><th>Your player</th><th>Value per game this matchup</th><th>Style</th></tr></thead>
+            <tbody>
+              {ranked.map(p => (
+                <tr key={p.name}>
+                  <td className="stat">{p.name}{p.status ? ` (${p.status})` : ''}</td>
+                  <td className="stat">{p.matchValue >= 0 ? '+' : ''}{(p.matchValue * 100).toFixed(1)}</td>
+                  <td className="stat">{tag(p.vol)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="meta">Value = hundredths of a category win from one game of his, given where every category stands now, including whether his streakiness helps or hurts. The lineup setter starts by this during the matchup.</p>
+    </section>
   );
 }
 

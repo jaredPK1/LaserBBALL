@@ -3,9 +3,9 @@
 // Yahoo. A nightly cron sets tomorrow's lineup when auto mode is on, or just
 // saves the plan in suggest mode.
 import { yput, myContext, ownerSession } from './yahoo.js';
-import { gamesBetween, etDate, addDays, nbaTeam } from './nba.js';
+import { gamesBetween, etDate, addDays, nbaTeam, normName } from './nba.js';
 import { roster } from './gamenight.js';
-import { IL_SLOTS, OUT, espnRates, rosOf, ratesFor, realWeight, teamGames } from './weekly.js';
+import { IL_SLOTS, OUT, espnRates, rosOf, ratesFor, realWeight, teamGames, liveOdds, matchupValue } from './weekly.js';
 import { storeConfigured, getJson, setJson } from './store.js';
 
 // Can a player with these eligible positions fill this lineup slot?
@@ -93,23 +93,30 @@ export function rosterXml(date, lineup) {
 async function planFor(req, res, date) {
   const ctx = await myContext(req, res);
   if (!ctx.teamKey) throw Object.assign(new Error('Could not find your team in this league'), { status: 404 });
-  const [players, games, espn] = await Promise.all([
+  const [players, games, espn, live] = await Promise.all([
     roster(req, res, ctx.teamKey, date),
     gamesBetween(date, date).catch(() => []),
     espnRates(),
+    liveOdds(req, res).catch(() => null),
   ]);
   const by = teamGames(games);
   const w = realWeight(ctx.currentWeek);
   const plays = p => !!by[nbaTeam(p.team)]?.has(date);
-  const value = p => rosOf(p.name, espn, ratesFor(p, espn, w).rates).rosValue ?? -5;
-  return { ctx, date, noGames: games.length === 0, ...bestLineup(players, { plays, value }) };
+  // During the matchup: start whoever adds the most expected category wins
+  // given where each category stands (chasing close ones, ignoring conceded
+  // ones, boom-or-bust when behind). Otherwise: rest-of-season value.
+  const inMatchup = live && date >= live.start && date <= live.end && live.odds.some(c => c.z != null);
+  const value = inMatchup
+    ? p => 100 * matchupValue(ratesFor(p, espn, w).rates, live.odds, espn.get(normName(p.name))?.vol || 1)
+    : p => rosOf(p.name, espn, ratesFor(p, espn, w).rates).rosValue ?? -5;
+  return { ctx, date, noGames: games.length === 0, basis: inMatchup ? 'matchup' : 'season', ...bestLineup(players, { plays, value }) };
 }
 
 const dateParam = q => (/^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : addDays(etDate(), 1));
 
 export async function lineupPlan(req, res) {
   const p = await planFor(req, res, dateParam(req.query.date));
-  return { date: p.date, noGames: p.noGames, moves: p.moves, steps: describe(p.moves), lineup: p.lineup, idleStarters: p.idleStarters, benchedPlaying: p.benchedPlaying };
+  return { date: p.date, noGames: p.noGames, basis: p.basis, moves: p.moves, steps: describe(p.moves), lineup: p.lineup, idleStarters: p.idleStarters, benchedPlaying: p.benchedPlaying };
 }
 
 async function apply(req, res, p) {

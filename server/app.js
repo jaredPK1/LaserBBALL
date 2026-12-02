@@ -19,6 +19,7 @@ import { cachedOdds } from './odds.js';
 import { notifyConfig, notifyTest } from './notify.js';
 import { draftPool } from './draft.js';
 import { espnDraftPool, loadPool } from './espn.js';
+import { injuriesRoute } from './injuries.js';
 import { evaluateStrategy, STRATEGIES, simulateSeason } from '../src/draft/sim.js';
 import { computeValues, normName, CATS } from '../src/draft/engine.js';
 import '../src/draft/laser.js';
@@ -241,6 +242,7 @@ app.post('/api/notify/config', wrap(notifyConfig));
 app.post('/api/notify/test', wrap(notifyTest));
 app.get('/api/draft/pool', wrap(draftPool));
 app.get('/api/draft/espn', wrap(espnDraftPool));
+app.get('/api/injuries', wrap(injuriesRoute));
 // Grade real rosters: match names to the ESPN pool, then simulate many seasons (all-play H2H 9-cat).
 // GET /api/draft/grade?data=<base64url JSON [{name, players:[...names]}]>&seasons=40
 app.get('/api/draft/grade', wrap(async req => {

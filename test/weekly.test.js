@@ -217,3 +217,50 @@ test('extended two-week matchup: real dates, chart length, mid-matchup Monday', 
   assert.equal(midMatchup({ start: '2026-12-14', end: '2026-12-20' }, '2026-12-14'), false);
   assert.equal(midMatchup({ start: '2026-12-14', end: '2026-12-20' }, '2026-12-17'), false);
 });
+
+test('moneyball: volatility, injury returns with a minutes ramp, matchup leverage, game plan', async () => {
+  const { volatility } = await import('../server/espn.js');
+  const { parseInjuries } = await import('../server/injuries.js');
+  const { returning, matchupValue, gamePlan, categoryOdds } = await import('../server/weekly.js');
+  // Volatility: short windows that sit on the season average = steady; wild swings = boom/bust
+  const season = { 0: 20, 6: 6, 17: 2, 2: 1, 1: 1, 42: 20 };
+  const steady = volatility({ season, l7: { 0: 20.5, 6: 6, 17: 2, 2: 1, 1: 1, 42: 3 }, l15: { 0: 19.8, 6: 6.1, 17: 2, 2: 1, 1: 1, 42: 7 } });
+  const wild = volatility({ season, l7: { 0: 31, 6: 2, 17: 5, 2: 3, 1: 0, 42: 3 }, l15: { 0: 12, 6: 10, 17: 0.5, 2: 0, 1: 2.5, 42: 7 } });
+  assert.ok(steady < 1 && wild > 1.3, `${steady} ${wild}`);
+  assert.equal(volatility({ season: { 0: 20, 42: 3 } }), null); // too few games
+
+  // ESPN injury feed → return date; out player inside the window counts from then, ramped
+  const inj = parseInjuries({ injuries: [{ injuries: [{ athlete: { displayName: 'Kawhi Leonard' }, status: 'Out', details: { returnDate: '2026-12-04' }, shortComment: 'back' }] }] });
+  const k = returning({ name: 'Kawhi Leonard', slot: 'IL', status: 'O' }, inj, '2026-12-02', '2026-12-13');
+  assert.equal(k.from, '2026-12-04');
+  assert.ok(k.avail < 1 && k.ramp.games === 3 && k.ramp.factor < 1);
+  assert.deepEqual(returning({ name: 'Kawhi Leonard', slot: 'IL', status: 'O' }, inj, '2026-12-02', '2026-12-03'), {}); // back after the matchup
+  assert.deepEqual(returning({ name: 'Healthy Guy', slot: 'PG', status: '' }, inj, '2026-12-02', '2026-12-13'), {});
+
+  // Ramp: first games back produce less
+  const { projectRemaining } = await import('../server/weekly.js');
+  const g = { LAC: new Set(['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']) };
+  const full = projectRemaining([{ id: 'k', team: 'LAC', avail: 1, rates: rates() }], g, [...g.LAC]);
+  const ramped = projectRemaining([{ id: 'k', team: 'LAC', avail: 1, rates: rates(), ramp: { games: 3, factor: 0.75 } }], g, [...g.LAC]);
+  assert.ok(Math.abs(ramped.mean.pts - full.mean.pts * (1 + 3 * 0.75) / 4) < 1e-9);
+
+  // Leverage: close in steals, way ahead in points, way behind in FT% (both teams' rest-of-week ~equal)
+  const cur = { me: { ...zero, fgm: 200, fga: 420, ftm: 60, fta: 100, pts: 900, stl: 30, reb: 200, blk: 20, tpm: 60, ast: 100, to: 70 },
+    opp: { ...zero, fgm: 200, fga: 420, ftm: 85, fta: 100, pts: 600, stl: 30, reb: 200, blk: 20, tpm: 60, ast: 100, to: 70 } };
+  const team = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, team: 'LAC', avail: 1, rates: rates() }));
+  const odds = categoryOdds(cur, projectRemaining(team, g, [...g.LAC]), projectRemaining(team, g, [...g.LAC]));
+  const plan = gamePlan(odds);
+  assert.ok(plan.locked.includes('PTS'));
+  assert.ok(plan.concede.includes('FT%'));
+  assert.ok(plan.target.some(t => t.name === 'STL'));
+  // A steals specialist beats a pure scorer here; a brick-laying FT shooter isn't punished (FT% conceded)
+  const stealer = matchupValue(rates({ pts: 6, stl: 2.5 }), odds);
+  const scorer = matchupValue(rates({ pts: 30, stl: 0.2 }), odds);
+  assert.ok(stealer > scorer, `${stealer} vs ${scorer}`);
+  const bricks = matchupValue(rates({ ftm: 1, fta: 6 }), odds);
+  assert.ok(Math.abs(bricks - matchupValue(rates(), odds)) < 0.01);
+  // Behind in a live category: a streakier player with the same average is worth more
+  const behind = categoryOdds({ me: { ...cur.me, stl: 24 }, opp: cur.opp }, projectRemaining(team, g, [...g.LAC]), projectRemaining(team, g, [...g.LAC]));
+  assert.ok(gamePlan(behind).chase.includes('STL'));
+  assert.ok(matchupValue(rates({ stl: 2 }), behind, 1.5) > matchupValue(rates({ stl: 2 }), behind, 1));
+});
