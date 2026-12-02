@@ -5,7 +5,7 @@
 // through who you should be rooting for in the other games.
 import { yget, merge, each, parseTeamInfo, myContext } from './yahoo.js';
 import { gamesBetween, etDate, addDays, nbaTeam } from './nba.js';
-import { CATS, yahooLine, catValue, weekBounds } from './gamenight.js';
+import { CATS, yahooLine, catValue, weekBounds, matchupBounds } from './gamenight.js';
 import { catResult } from './review.js';
 import { storeConfigured, getJson, setJson } from './store.js';
 import { parseTeam } from './history.js';
@@ -99,13 +99,15 @@ export async function leagueWeek(req, res) {
   const week = Number(req.query.week) || ctx.currentWeek;
   const today = etDate();
   const espn = await espnRates();
-  const [sbData, stData, bounds, teams, faList] = await Promise.all([
+  const [sbData, stData, nbaWeek, teams, faList] = await Promise.all([
     yget(req, res, `league/${ctx.leagueKey}/scoreboard;week=${week}`),
     yget(req, res, `league/${ctx.leagueKey}/standings`),
     weekBounds(req, res, week),
     leagueRosters(req, res, ctx, espn),
     freeAgents(req, res, ctx.leagueKey).catch(() => []),
   ]);
+  const sbm = merge(merge(sbData.fantasy_content.league).scoreboard);
+  const bounds = matchupBounds(each(sbm['0']?.matchups || sbm.matchups, 'matchup')[0], nbaWeek);
   const etHour = Number(new Date().toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }));
   const startDay = today < bounds.start ? bounds.start : etHour >= 19 ? addDays(today, 1) : today;
   const dates = startDay <= bounds.end ? datesBetween(startDay, bounds.end) : [];

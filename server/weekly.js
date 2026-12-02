@@ -5,7 +5,7 @@
 import { yget, merge, each, parsePlayer, parseTeamInfo, myContext } from './yahoo.js';
 import { gamesBetween, etDate, addDays, nbaTeam, normName } from './nba.js';
 import { loadPool } from './espn.js';
-import { CATS, yahooLine, roster, weekBounds } from './gamenight.js';
+import { CATS, yahooLine, roster, weekBounds, matchupBounds } from './gamenight.js';
 import { storeConfigured, listJson } from './store.js';
 import { computeValues, availability as durability } from '../src/draft/engine.js';
 
@@ -243,13 +243,14 @@ async function weekState(req, res) {
   if (!ctx.teamKey) throw Object.assign(new Error('Could not find your team in this league'), { status: 404 });
   const week = Number(req.query.week) || ctx.currentWeek;
   const today = etDate();
-  const [matchupData, bounds, espn] = await Promise.all([
+  const [matchupData, nbaWeek, espn] = await Promise.all([
     yget(req, res, `team/${ctx.teamKey}/matchups;weeks=${week}`),
     weekBounds(req, res, week),
     espnRates(),
   ]);
   const mt = merge(matchupData.fantasy_content.team.slice(1));
   const matchup = each(mt.matchups, 'matchup')[0] || {};
+  const bounds = matchupBounds(matchup, nbaWeek);
   const nodes = each(merge(matchup['0'] ? matchup['0'] : matchup).teams, 'team');
   const teams = nodes.map(parseTeamInfo);
   const me = teams.find(t => t.key === ctx.teamKey) || teams[0];

@@ -6,7 +6,7 @@
 // results and power-ranking movers.
 import { yget, merge, each, ownerSession, myContext, isAuthed } from './yahoo.js';
 import { etDate, addDays } from './nba.js';
-import { CATS } from './gamenight.js';
+import { CATS, isExtended, extendedNote, endLabel } from './gamenight.js';
 import { leagueWeek, powerWeek, parseScoreboard } from './league.js';
 import { withQuery, leader, nightLines, fmtLine, score, weekWinProb, changes } from './report.js';
 import { notify } from './notify.js';
@@ -98,7 +98,7 @@ export async function buildRecap(req, res) {
   const benchBy = Object.fromEntries(keys.map(k => [k, Math.round((nights.get(k) || []).filter(p => p.slot === 'BN').reduce((a, p) => a + p.l.pts, 0))]));
   const teamInfo = Object.fromEntries(keys.map(k => [k, { name: teams.get(k).name, manager: teams.get(k).manager }]));
   if (storeConfigured()) await setJson('snap:recap:latest', { week: lw.week, date: today });
-  if (storeConfigured()) await setJson(recapKey(lw.week), { week: lw.week, start: lw.start, teams: teamInfo, days: [...hist.filter(d => d.date !== today), { date: today, night: yesterday, matchups: now, bench: benchBy }] });
+  if (storeConfigured()) await setJson(recapKey(lw.week), { week: lw.week, start: lw.start, end: lw.end, teams: teamInfo, days: [...hist.filter(d => d.date !== today), { date: today, night: yesterday, matchups: now, bench: benchBy }] });
   const prevOf = m => prevDay?.matchups.find(p => p.a === m.a && p.b === m.b) || null;
 
   // Everyone's starters who played last night
@@ -132,8 +132,10 @@ export async function buildRecap(req, res) {
     });
   }
 
+  const ext = isExtended(lw);
   embeds.push({
     title: `Week ${lw.week} matchups`,
+    ...(ext ? { description: extendedNote(lw, lw.week) } : {}),
     fields: lw.matchups.map((m, i) => {
       const [A, B] = m.teams;
       const sc = catScore(m.cats);
@@ -144,7 +146,7 @@ export async function buildRecap(req, res) {
       const bA = best(A.key), bB = best(B.key);
       const move = p ? n.winA - p.winA : 0;
       const valueLines = [
-        `Odds to win the week: ${A.name} **${pct(n.winA)}** · ${B.name} **${pct(1 - n.winA)}**${Math.abs(move) >= 0.05 ? ` (${move > 0 ? A.name : B.name} ▲${Math.round(Math.abs(move) * 100)})` : ''}`,
+        `Odds to win the ${ext ? 'matchup' : 'week'}: ${A.name} **${pct(n.winA)}** · ${B.name} **${pct(1 - n.winA)}**${Math.abs(move) >= 0.05 ? ` (${move > 0 ? A.name : B.name} ▲${Math.round(Math.abs(move) * 100)})` : ''}`,
         flips.length ? `Changed hands: ${flips.map(f => `${f.name} → ${f.to === 'me' ? A.name : f.to === 'opp' ? B.name : 'tied'}`).join(', ')}` : null,
         bA || bB ? `Last night: ${[bA && `${A.manager || A.name}: ${fmtLine(bA)}`, bB && `${B.manager || B.name}: ${fmtLine(bB)}`].filter(Boolean).join(' · ')}` : null,
       ].filter(Boolean);
@@ -182,7 +184,7 @@ export async function buildRecap(req, res) {
     const move = t.rank && t.projRank ? t.rank - t.projRank : 0;
     return `${t.projRank}. ${t.name} ${t.projW.toFixed(1)}-${t.projL.toFixed(1)}${move > 0 ? ` ▲${move}` : move < 0 ? ` ▼${-move}` : ''}${t.projRank === PLAYOFF_SPOTS ? '\n── playoff line ──' : ''}`;
   });
-  embeds.push({ title: '📈 Projected standings after this week', description: race.join('\n') });
+  embeds.push({ title: `📈 Projected standings after ${ext ? `this matchup (${endLabel(lw)})` : 'this week'}`, description: race.join('\n') });
 
   if (power?.rankings?.length) {
     const r = power.rankings;

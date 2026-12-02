@@ -4,7 +4,7 @@
 // and what to watch. Each morning's state is kept so the next one can diff.
 import { yget, merge, each, parsePlayer, ownerSession, myContext } from './yahoo.js';
 import { etDate, addDays } from './nba.js';
-import { yahooLine, CATS, weekBounds } from './gamenight.js';
+import { yahooLine, CATS, weekBounds, matchupBounds, matchupDays, endLabel, extendedNote, isExtended } from './gamenight.js';
 import { weekProjection, addsUsed, OUT } from './weekly.js';
 import { weekReview } from './review.js';
 import { lineupRun, lineupMode, lastRun, saveRun } from './lineup.js';
@@ -65,13 +65,14 @@ const pct = p => `${Math.round(p * 100)}%`;
 const DAY = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
 
 // Win-probability chart as an image Discord can show (QuickChart renders Chart.js configs)
-export function chartUrl(series, start) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+export function chartUrl(series, start, end) {
+  const n = end ? matchupDays({ start, end }) : 7;
+  const days = Array.from({ length: n }, (_, i) => addDays(start, i));
   const byDate = new Map(series.map(s => [s.date, s]));
   const cfg = {
     type: 'line',
     data: {
-      labels: days.map(DAY),
+      labels: days.map(n > 7 ? d => `${DAY(d)} ${Number(d.slice(8))}` : DAY),
       datasets: [
         { label: 'Win %', data: days.map(d => (byDate.has(d) ? Math.round(byDate.get(d).winWeek * 100) : null)), borderColor: '#2563eb', backgroundColor: '#2563eb', borderWidth: 2, pointRadius: 4, fill: false, spanGaps: true },
         { label: '50%', data: days.map(() => 50), borderColor: '#9ca3af', borderWidth: 1, borderDash: [4, 4], pointRadius: 0, fill: false },
@@ -101,7 +102,7 @@ export async function buildReport(req, res, lineup, { team } = {}) {
   };
   const series = (storeConfigured() ? (await getJson(seriesKey(proj.week, team)).catch(() => null))?.days || [] : []).filter(s => s.date !== today);
   const prev = series.at(-1) || null;
-  if (storeConfigured()) await setJson(seriesKey(proj.week, team), { week: proj.week, start: proj.start, days: [...series, now] });
+  if (storeConfigured()) await setJson(seriesKey(proj.week, team), { week: proj.week, start: proj.start, end: proj.end, days: [...series, now] });
   const { flips, moves } = changes(prev, now);
 
   const yesterday = addDays(today, -1);
@@ -140,9 +141,10 @@ export async function buildReport(req, res, lineup, { team } = {}) {
     description: [
       `Projected **${now.expected.toFixed(1)} of 9** categories${prev ? ` (${now.expected - prev.expected >= 0 ? '+' : ''}${(now.expected - prev.expected).toFixed(1)} since yesterday)` : ''}. Every category counts in the standings.`,
       standing,
-      '🟢 leading now · 🔴 trailing now · % = chance to win it by Sunday',
-    ].join('\n'),
-    image: { url: chartUrl([...series, now], proj.start) },
+      `🟢 leading now · 🔴 trailing now · % = chance to win it by ${endLabel(proj)}`,
+      extendedNote(proj, proj.week),
+    ].filter(Boolean).join('\n'),
+    image: { url: chartUrl([...series, now], proj.start, proj.end) },
   });
 
   const recap = [];
@@ -169,7 +171,7 @@ export async function buildReport(req, res, lineup, { team } = {}) {
   const watch = [];
   if (swing.length) watch.push(`**Swing categories:** ${swing.join(', ')}. Adds and starts should target these.`);
   watch.push(`**Games left:** you ${gl(proj.players.me)}, them ${gl(proj.players.opp)}.`);
-  if (adds != null) watch.push(`**Adds:** ${adds} of 4 used this week.`);
+  if (adds != null) watch.push(`**Adds:** ${adds} of 4 used this ${isExtended(proj) ? 'matchup (no reset mid-matchup)' : 'week'}.`);
   if (hurt.length) watch.push(`**Injuries:** ${hurt.map(p => `${p.name} (${p.status})`).join(', ')}`);
   embeds.push({ title: 'Watch', description: watch.join('\n') });
 
@@ -208,6 +210,13 @@ export async function dailyCron(req, res) {
 export async function weekSeriesRoute(req, res) {
   const ctx = await myContext(req, res);
   const week = Number(req.query.week) || ctx.currentWeek;
-  const { start, end } = await weekBounds(req, res, week);
-  return { week, start, end, days: await weekSeries(week) };
+  const doc = storeConfigured() ? await getJson(seriesKey(week)).catch(() => null) : null;
+  let b = doc?.end ? doc : null;
+  if (!b && ctx.teamKey) {
+    const md = await yget(req, res, `team/${ctx.teamKey}/matchups;weeks=${week}`).catch(() => null);
+    const m = md ? each(merge(md.fantasy_content.team.slice(1)).matchups, 'matchup')[0] : null;
+    b = matchupBounds(m, null);
+  }
+  const { start, end } = b || await weekBounds(req, res, week);
+  return { week, start, end, days: doc?.days || [] };
 }

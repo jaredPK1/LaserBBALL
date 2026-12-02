@@ -4,7 +4,7 @@
 import { yget, merge, each, myContext, ownerSession } from './yahoo.js';
 import { etDate } from './nba.js';
 import { addDays } from './nba.js';
-import { yahooLine } from './gamenight.js';
+import { yahooLine, extendedNote, isExtended } from './gamenight.js';
 import { powerWeek, parseScoreboard } from './league.js';
 import { findTrades } from './manage.js';
 import { withQuery, score } from './report.js';
@@ -18,9 +18,8 @@ import { storeConfigured, getJson, setJson } from './store.js';
 const pct = p => `${Math.round(p * 100)}%`;
 const arrow = (now, prev) => (prev == null ? '' : Math.round((now - prev) * 100) >= 3 ? ` ▲${Math.round((now - prev) * 100)}` : Math.round((prev - now) * 100) >= 3 ? ` ▼${Math.round((prev - now) * 100)}` : '');
 
-// Points left on each team's bench during a week: nights from start to start+6
-async function weekBench(week, start) {
-  const end = addDays(start, 6);
+// Points left on each team's bench during a matchup (one week, or more when extended)
+async function weekBench(week, start, end = addDays(start, 6)) {
   const docs = await Promise.all([week, week + 1].map(w => getJson(recapKey(w)).catch(() => null)));
   const tot = {};
   for (const d of docs) for (const day of d?.days || []) {
@@ -31,9 +30,8 @@ async function weekBench(week, start) {
 }
 
 // Best pickup last week: added players' totals for that week (skipped if Yahoo won't say)
-async function waiverHawk(req, res, lk, week, start, label) {
+async function waiverHawk(req, res, lk, week, start, label, end = addDays(start, 6)) {
   const tx = await yget(req, res, `league/${lk}/transactions;types=add,drop`);
-  const end = addDays(start, 6);
   const adds = [];
   for (const t of each(merge(tx?.fantasy_content?.league?.slice?.(1) || []).transactions, 'transaction')) {
     const meta = merge(t[0] || t);
@@ -71,10 +69,16 @@ export function tradeDesk(rosters, limit = 4) {
   return deals.sort((a, b) => b.total - a.total).slice(0, limit);
 }
 
+// A Monday inside an extended matchup (e.g. week 2 of a two-week week): the
+// matchup didn't end, so there are no new awards, results or pick'em
+export const midMatchup = (rec, today = etDate()) => !!(rec?.start && rec.start < today
+  && (rec.end ? isExtended(rec) && today <= rec.end : rec.start <= addDays(today, -7)));
+
 export async function buildMonday(req, res) {
   const ctx = await myContext(req, res);
-  const week = ctx.currentWeek, prevWeek = week - 1;
-  const rec = await getJson(recapKey(week)).catch(() => null);
+  const rec = await getJson(recapKey(ctx.currentWeek)).catch(() => null);
+  const mid = midMatchup(rec);
+  const week = ctx.currentWeek, prevWeek = mid ? 0 : week - 1;
   const live = rec?.days?.at(-1)?.matchups?.map(m => ({ a: m.a, b: m.b, cats: m.cats.map(c => ({ aWin: c.p })) })) || null;
   const prevRec = prevWeek >= 1 ? await getJson(recapKey(prevWeek)).catch(() => null) : null;
 
@@ -89,6 +93,7 @@ export async function buildMonday(req, res) {
   const names = new Map(odds.teams.map(t => [t.key, { name: t.name, manager: t.manager }]));
   const label = k => names.get(k)?.name || k;
   const embeds = [];
+  if (mid) embeds.push({ title: `⏳ Halfway through week ${week}`, description: `${extendedNote(rec, week) || `Week ${week} is still going.`}\nNo awards or new pick'em today: they come when the matchup ends.` });
 
   // Playoff odds
   embeds.push({
@@ -109,10 +114,10 @@ export async function buildMonday(req, res) {
     if (lucky) aw.push(`🍀 **Lucky Duck:** ${lucky.name} won while beating only ${lucky.allPlay.beats} of ${lucky.allPlay.of} teams on paper.`);
   }
   if (prevRec?.start) {
-    const bench = await weekBench(prevWeek, prevRec.start);
+    const bench = await weekBench(prevWeek, prevRec.start, prevRec.end);
     const sleepy = Object.entries(bench).sort((a, b) => b[1] - a[1])[0];
     if (sleepy && sleepy[1] >= 20) aw.push(`😴 **Sleepwalker:** ${label(sleepy[0])} left ${sleepy[1]} points on the bench.`);
-    const hawk = await waiverHawk(req, res, ctx.leagueKey, prevWeek, prevRec.start, label).catch(() => null);
+    const hawk = await waiverHawk(req, res, ctx.leagueKey, prevWeek, prevRec.start, label, prevRec.end).catch(() => null);
     if (hawk) aw.push(hawk);
   }
   if (aw.length) embeds.push({ title: `🏅 Week ${prevWeek} awards`, description: aw.join('\n') });
@@ -151,7 +156,7 @@ export async function buildMonday(req, res) {
     }
   }
 
-  return { embeds, pairsNow, names, week };
+  return { embeds, pairsNow, names, week, mid };
 }
 
 const RUN = 'snap:monday:last';
@@ -169,8 +174,9 @@ export async function mondayCron(req, res) {
     const m = await buildMonday(req, res);
     const sent = await notify({ embeds: m.embeds, channel: 'league' });
     // Picks lock around the first tip-off Monday evening (6:30pm ET in winter)
-    const pick = await postPickem(m.week, m.pairsNow, m.names, `${etDate()}T23:30:00Z`).catch(e => ({ posted: false, reason: e.message }));
-    const doc = { ranAt: new Date().toISOString(), sent: sent.sent, reason: sent.reason, pickem: pick };
+    const pick = m.mid ? { posted: false, reason: 'Mid-matchup Monday' }
+      : await postPickem(m.week, m.pairsNow, m.names, `${etDate()}T23:30:00Z`).catch(e => ({ posted: false, reason: e.message }));
+    const doc = { ranAt: new Date().toISOString(), week: m.week, mid: m.mid, sent: sent.sent, reason: sent.reason, pickem: pick };
     if (storeConfigured()) await setJson(RUN, doc);
     return doc;
   } catch (e) {

@@ -28,12 +28,13 @@ export default function WinChart({ categories }) {
   }, []);
 
   if (!series?.start) return null;
-  const days = Array.from({ length: 7 }, (_, i) => addDays(series.start, i));
+  const n = series.end ? Math.round((Date.parse(`${series.end}T12:00:00Z`) - Date.parse(`${series.start}T12:00:00Z`)) / 86_400_000) + 1 : 7;
+  const days = Array.from({ length: n }, (_, i) => addDays(series.start, i));
   const pts = series.days.map(d => ({ date: d.date, label: `${day(d.date)} morning`, p: d.winWeek, exp: d.expected }));
   if (categories?.length) pts.push({ date: null, label: 'Now', p: weekWinProb(categories), exp: categories.reduce((a, c) => a + c.winProb, 0) });
   const todayEt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   // Mornings sit on their day; "now" sits later in today
-  const x = d => L + ((d ? days.indexOf(d) : Math.min(6, Math.max(0, days.indexOf(todayEt)) + 0.5)) / 6) * (W - L - R);
+  const x = d => L + ((d ? days.indexOf(d) : Math.min(n - 1, Math.max(0, days.indexOf(todayEt)) + 0.5)) / (n - 1)) * (W - L - R);
   const y = p => T + (1 - p) * (H - T - B);
   const pos = pts.map(pt => ({ ...pt, cx: x(pt.date), cy: y(pt.p) })).filter(pt => pt.cx >= L);
   if (!pos.length) return null;
@@ -41,7 +42,7 @@ export default function WinChart({ categories }) {
 
   return (
     <section className="card">
-      <h3>Chance to win this week</h3>
+      <h3>Chance to win this {n > 7 ? `${Math.round(n / 7)}-week matchup` : "week"}</h3>
       <div className="winchart">
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Chance to win the week: ${pos.map(p => `${p.label} ${Math.round(p.p * 100)}%`).join(', ')}`}>
           {[0, 0.25, 0.5, 0.75, 1].map(g => (

@@ -193,3 +193,27 @@ test('rankings: shooting slumps and unprojected hot starts are pulled toward nor
   // Without a baseline (e.g. ESPN down) it falls back to the raw average
   assert.equal(ratesFor(hot, new Map(), 0).rates.pts, 11.5);
 });
+
+test('extended two-week matchup: real dates, chart length, mid-matchup Monday', async () => {
+  const { matchupBounds, matchupDays, isExtended, extendedNote, endLabel } = await import('../server/gamenight.js');
+  const { chartUrl } = await import('../server/report.js');
+  const { midMatchup } = await import('../server/monday.js');
+  const nba = { start: '2026-11-30', end: '2026-12-06' };
+  const b = matchupBounds({ week_start: '2026-11-30', week_end: '2026-12-13' }, nba);
+  assert.deepEqual(b, { start: '2026-11-30', end: '2026-12-13' });
+  assert.deepEqual(matchupBounds({}, nba), nba);
+  assert.equal(matchupDays(b), 14);
+  assert.ok(isExtended(b) && !isExtended(nba));
+  assert.match(extendedNote(b, 7), /Nov 30 – Dec 13 \(2 weeks\)/);
+  assert.equal(extendedNote(nba, 7), null);
+  assert.equal(endLabel(b), 'Dec 13');
+  assert.equal(endLabel(nba), 'Sunday');
+  const labels = JSON.parse(decodeURIComponent(chartUrl([], b.start, b.end).split('&c=')[1]).replace('(v) => v + "%"', '0')).data.labels;
+  assert.equal(labels.length, 14);
+  // Dec 7 is inside the matchup; Nov 30 (its first day) and a normal Monday are not
+  assert.equal(midMatchup({ ...b }, '2026-12-07'), true);
+  assert.equal(midMatchup({ start: '2026-11-30' }, '2026-12-07'), true); // stored before the fix, no end
+  assert.equal(midMatchup({ ...b }, '2026-11-30'), false);
+  assert.equal(midMatchup({ start: '2026-12-14', end: '2026-12-20' }, '2026-12-14'), false);
+  assert.equal(midMatchup({ start: '2026-12-14', end: '2026-12-20' }, '2026-12-17'), false);
+});

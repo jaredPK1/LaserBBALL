@@ -70,6 +70,22 @@ export async function roster(req, res, teamKey, date) {
   return each(r?.['0']?.players || r?.players, 'player').map(parsePlayer);
 }
 
+// A league's matchup can span more than one NBA week (e.g. a two-week
+// matchup over the holidays): Yahoo puts its real dates on the matchup
+export const matchupDays = b => (b?.start && b?.end ? Math.round((Date.parse(`${b.end}T12:00:00Z`) - Date.parse(`${b.start}T12:00:00Z`)) / 86_400_000) + 1 : 7);
+export const isExtended = b => matchupDays(b) > 7;
+const shortDate = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+export const endLabel = b => (isExtended(b) ? shortDate(b.end) : 'Sunday');
+// One line for Discord posts when a matchup runs longer than a week
+export const extendedNote = (b, week) => (isExtended(b)
+  ? `⏳ **Extended matchup:** Week ${week} runs ${shortDate(b.start)} – ${shortDate(b.end)} (${Math.round(matchupDays(b) / 7)} weeks). Odds cover the whole stretch; adds don't reset.`
+  : null);
+
+export function matchupBounds(m, fallback) {
+  const ok = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  return ok(m?.week_start) && ok(m?.week_end) ? { start: m.week_start, end: m.week_end } : fallback;
+}
+
 export async function weekBounds(req, res, week) {
   try {
     const data = await yget(req, res, 'game/nba/game_weeks');
@@ -90,7 +106,7 @@ export async function gameNight(req, res) {
   const tomorrow = addDays(today, 1);
   const week = Number(req.query.week) || ctx.currentWeek;
 
-  const [matchupData, bounds, scoreboard] = await Promise.all([
+  const [matchupData, nbaWeek, scoreboard] = await Promise.all([
     yget(req, res, `team/${ctx.teamKey}/matchups;weeks=${week}`),
     weekBounds(req, res, week),
     getScoreboard().catch(e => ({ date: today, games: [], error: e.message })),
@@ -99,6 +115,7 @@ export async function gameNight(req, res) {
   // Matchup teams
   const mteam = merge(matchupData.fantasy_content.team.slice(1));
   const matchup = each(mteam.matchups, 'matchup')[0] || {};
+  const bounds = matchupBounds(matchup, nbaWeek);
   const mteams = each(merge(matchup['0'] ? matchup['0'] : matchup).teams, 'team').map(parseTeamInfo);
   const me = mteams.find(t => t.key === ctx.teamKey) || mteams[0];
   const opp = mteams.find(t => t.key !== ctx.teamKey);

@@ -11,6 +11,7 @@ import { leagueRosters, findTrades } from './manage.js';
 import { cachedOdds, PLAYOFF_SPOTS } from './odds.js';
 import { loadSeasons, currentManagers, rivalry, rivalryLine, seasonLabel } from './rivalry.js';
 import { storeConfigured, getJson, setJson, delJson } from './store.js';
+import { extendedNote, endLabel } from './gamenight.js';
 
 const API = 'https://discord.com/api/v10';
 const EPHEMERAL = 64;
@@ -123,7 +124,7 @@ async function cmdMatchup(i) {
     return `${p >= 0.5 ? '🟢' : '🔴'} **${c.name}** ${fmt(a)}–${fmt(b)} · ${pct(p)}`;
   });
   const win = flip ? 1 - m.winA : m.winA;
-  return reply({ embeds: [{ title: `${name(me)} vs ${name(them)}: ${pct(win)} to win`, description: rows.join('\n'), footer: { text: `As of ${day.date} morning · % = chance to win the category` } }] });
+  return reply({ embeds: [{ title: `${name(me)} vs ${name(them)}: ${pct(win)} to win`, description: [extendedNote(rec, rec.week), ...rows].filter(Boolean).join('\n'), footer: { text: `As of ${day.date} morning · % = chance to win the category by ${endLabel(rec)}` } }] });
 }
 
 async function cmdIam(i) {

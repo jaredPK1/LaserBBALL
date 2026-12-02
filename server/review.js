@@ -3,7 +3,7 @@
 // projections and add suggestions actually help.
 import { yget, merge, each, parseTeamInfo, myContext } from './yahoo.js';
 import { etDate } from './nba.js';
-import { CATS, yahooLine, catValue, weekBounds } from './gamenight.js';
+import { CATS, yahooLine, catValue, weekBounds, matchupBounds } from './gamenight.js';
 import { storeConfigured, getJson } from './store.js';
 
 export const catResult = (cat, mine, opp) => {
@@ -47,7 +47,7 @@ export async function weekReview(req, res) {
   const week = Number(req.query.week) || ctx.currentWeek - 1;
   if (week < 1) return { week: 0, none: true };
 
-  const [md, bounds, proj, txData] = await Promise.all([
+  const [md, nbaWeek, proj, txData] = await Promise.all([
     yget(req, res, `team/${ctx.teamKey}/matchups;weeks=${week}`),
     weekBounds(req, res, week),
     savedProjection(week),
@@ -55,6 +55,7 @@ export async function weekReview(req, res) {
   ]);
   const mt = merge(md.fantasy_content.team.slice(1));
   const m = each(mt.matchups, 'matchup')[0] || {};
+  const bounds = matchupBounds(m, nbaWeek);
   const teams = each(merge(m['0'] ? m['0'] : m).teams, 'team').map(parseTeamInfo);
   const me = teams.find(t => t.key === ctx.teamKey) || teams[0];
   const opp = teams.find(t => t.key !== ctx.teamKey) || null;
