@@ -374,9 +374,10 @@ test('alerts: whole-lineup rearrange; playoff planner; trade checker', async () 
   const a = await (await get('/api/alerts')).json();
   assert.ok(Array.isArray(a.alerts), JSON.stringify(a));
   // Bench Guy (PG) plays tomorrow; the idle starters hold SF and C, which he
-  // can't fill, but a Util slot is open to him
+  // can't fill, but a Util slot is open to him. Idle starters whose spot
+  // isn't needed stay put (no pointless "bench X" steps)
   const lu = a.alerts.find(x => x.kind === 'lineup' && x.level === 'action');
-  assert.ok(lu && lu.text.includes('Start Bench Guy at Util') && lu.text.includes('Bench Jayson Tatum (no game)'), JSON.stringify(a.alerts));
+  assert.ok(lu && lu.text.includes('Start Bench Guy at Util') && !lu.text.includes('Bench Jayson Tatum'), JSON.stringify(a.alerts));
   assert.equal(a.ilCapacity, 2);
 
   const p = await (await get('/api/playoffs')).json();

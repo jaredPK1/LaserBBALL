@@ -41,7 +41,7 @@ test('lineup: no game means bench, best players start, nothing moves when alread
   const roster = [P('A', 'PG', ['PG'], 5), P('B', 'BN', ['PG'], 9), P('C', 'C', ['C'], 5)];
   const plan = bestLineup(roster, { plays: p => p.name !== 'C', value: p => p.v });
   const at = Object.fromEntries(plan.lineup.map(p => [p.name, p.slot]));
-  assert.equal(at.C, 'BN');                 // no game tonight
+  assert.equal(at.C, 'C');                  // no game, but nobody needs his spot: left alone
   assert.ok(at.A !== 'BN' && at.B !== 'BN'); // both guards play (PG + G/Util)
   const settled = plan.lineup.map(p => ({ ...roster.find(r => r.name === p.name), slot: p.slot }));
   assert.equal(bestLineup(settled, { plays: p => p.name !== 'C', value: p => p.v }).moves.length, 0);
@@ -150,4 +150,18 @@ test('lineup: an injured starter with nobody to replace him is left alone, no wa
   const plan2 = bestLineup(roster, { plays: p => p.name !== 'Idle2', value: p => p.v });
   assert.ok(plan2.moves.some(m => m.name === 'Idle1' && m.to !== 'BN'), JSON.stringify(plan2.moves));
   assert.ok(plan2.idleStarters.includes('Kawhi'));
+});
+
+test('light night: one playing bench player swaps in for the injured starter, nobody else moves', async () => {
+  const { bestLineup, describe } = await import('../server/lineup.js');
+  const P = (name, slot, pos, status = '') => ({ key: name, name, slot, pos, status });
+  const roster = [
+    P('Mitchell', 'PG', ['PG', 'SG', 'SF']), P('Kawhi', 'SG', ['SG', 'SF', 'PF'], 'O'), P('Maxey', 'G', ['PG']),
+    P('Buzelis', 'SF', ['SF', 'PF']), P('Braun', 'PF', ['SG', 'SF', 'PF']), P('Powell', 'F', ['SG', 'SF'], 'O'),
+    P('Lopez', 'C', ['C']), P('Smith', 'C', ['PF', 'C']), P('Reid', 'Util', ['PF', 'C']), P('Allen', 'Util', ['C']),
+    P('Camara', 'BN', ['SF', 'PF']), P('Sarr', 'BN', ['C']), P('NAW', 'BN', ['PG', 'SG']),
+    P('Duren', 'IL', ['C'], 'O'), P('Wilson', 'IL', ['PF'], 'O'),
+  ];
+  const plan = bestLineup(roster, { plays: p => p.name === 'NAW', value: () => 5 });
+  assert.deepEqual(describe(plan.moves), ['Bench Kawhi (O)', 'Start NAW at SG']);
 });

@@ -28,7 +28,11 @@ export function bestLineup(players, { plays, value }) {
   const cand = pool.filter(p => plays(p) && !OUT.has(p.status));
   const n = cand.length;
   const val = new Map(cand.map(p => { const v = value(p); return [p.key, Number.isFinite(v) ? Math.max(-100, Math.min(100, v)) : 0]; }));
-  const score = (i, p) => FILL + val.get(p.key) - (DOUBTFUL.has(p.status) ? 3 : 0) + (p.slot === SLOTS[i] ? 0.01 : 0);
+  // Tie-breaks: keep a player in his slot; otherwise take a slot now held by
+  // someone who won't play (an injured one first), so fewer players move
+  const idleIn = {};
+  for (const p of pool) if (p.slot !== 'BN' && !(plays(p) && !OUT.has(p.status))) idleIn[p.slot] = Math.max(idleIn[p.slot] || 0, OUT.has(p.status) ? 2 : 1);
+  const score = (i, p) => FILL + val.get(p.key) - (DOUBTFUL.has(p.status) ? 3 : 0) + (p.slot === SLOTS[i] ? 0.01 : 0.001 * (idleIn[SLOTS[i]] || 0));
   const memo = new Map();
   const f = (i, mask) => {
     if (i === SLOTS.length) return 0;
@@ -63,6 +67,16 @@ export function bestLineup(players, { plays, value }) {
   const willPlay = new Set(cand.map(p => p.key));
   const worthIt = pool.some(p => p.slot === 'BN' && willPlay.has(p.key) && target.get(p.key) !== 'BN');
   if (!worthIt) for (const p of pool) target.set(p.key, p.slot);
+  else {
+    // Players who don't play stay where they are unless their spot is needed,
+    // so the steps are just the moves that matter (injured first to the bench)
+    const left = {};
+    for (const s of SLOTS) left[s] = (left[s] || 0) + 1;
+    for (const v of target.values()) if (v !== 'BN') left[v] -= 1;
+    const idle = pool.filter(p => !willPlay.has(p.key) && p.slot !== 'BN' && !IL_SLOTS.has(p.slot))
+      .sort((a, b) => Number(OUT.has(a.status)) - Number(OUT.has(b.status)));
+    for (const p of idle) if (left[p.slot] > 0) { target.set(p.key, p.slot); left[p.slot] -= 1; }
+  }
   const moves = pool.filter(p => p.slot !== target.get(p.key))
     .map(p => ({ key: p.key, name: p.name, from: p.slot, to: target.get(p.key), plays: plays(p), status: p.status }));
   return {
