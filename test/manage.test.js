@@ -165,3 +165,20 @@ test('light night: one playing bench player swaps in for the injured starter, no
   const plan = bestLineup(roster, { plays: p => p.name === 'NAW', value: () => 5 });
   assert.deepEqual(describe(plan.moves), ['Bench Kawhi (O)', 'Start NAW at SG']);
 });
+
+test('network blips are retried; a real error response is not', async () => {
+  const { fetchRetry } = await import('../server/net.js');
+  const real = globalThis.fetch;
+  try {
+    let n = 0;
+    globalThis.fetch = async () => { n += 1; if (n < 3) throw new TypeError('fetch failed'); return new Response('ok'); };
+    assert.equal(await (await fetchRetry('https://x.test', {}, { delay: 1 })).text(), 'ok');
+    assert.equal(n, 3);
+    n = 0;
+    globalThis.fetch = async () => { n += 1; return new Response('no', { status: 404 }); };
+    assert.equal((await fetchRetry('https://x.test', {}, { delay: 1 })).status, 404);
+    assert.equal(n, 1);
+    globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+    await assert.rejects(fetchRetry('https://x.test', {}, { delay: 1 }), /fetch failed/);
+  } finally { globalThis.fetch = real; }
+});

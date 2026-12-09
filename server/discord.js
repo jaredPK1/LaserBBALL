@@ -2,6 +2,7 @@
 // /trades, /pickem, /setup) and the weekly pick'em with buttons. Discord
 // calls /api/discord/interactions; every request is signature-checked.
 // Yahoo data is read with the owner's login on a private copy of the request.
+import { fetchRetry } from './net.js';
 import crypto from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { yget, merge, each, parsePlayer, parseTeamInfo, myContext, ownerSession, isAuthed } from './yahoo.js';
@@ -30,7 +31,7 @@ export function verifySignature(publicKeyHex, signatureHex, timestamp, rawBody) 
 }
 
 async function bot(path, init = {}) {
-  const r = await fetch(`${API}${path}`, { ...init, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json', ...init.headers } });
+  const r = await fetchRetry(`${API}${path}`, { ...init, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json', ...init.headers } });
   const text = await r.text();
   if (!r.ok) throw bad(`Discord ${r.status}: ${text.slice(0, 200)}`, 502);
   return text ? JSON.parse(text) : null;
@@ -232,7 +233,7 @@ async function cmdTrades(r, i) {
 const SLOW = { rivalry: [cmdRivalry, false], compare: [cmdCompare, false], trades: [cmdTrades, true] };
 
 async function followUp(token, data) {
-  await fetch(`${API}/webhooks/${process.env.DISCORD_APP_ID}/${token}/messages/@original`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...data, allowed_mentions: { parse: [] } }) });
+  await fetchRetry(`${API}/webhooks/${process.env.DISCORD_APP_ID}/${token}/messages/@original`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...data, allowed_mentions: { parse: [] } }) });
 }
 
 // ── Pick'em ─────────────────────────────────────────────────────────────────

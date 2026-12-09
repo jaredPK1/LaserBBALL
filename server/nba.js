@@ -1,5 +1,6 @@
 // NBA schedule + live game data from ESPN's public API.
 // (cdn.nba.com blocks cloud hosts like Vercel with 403 Access Denied.)
+import { fetchRetry } from './net.js';
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (HoopIntel)', Accept: 'application/json' };
 
@@ -23,7 +24,7 @@ async function cached(key, ttlMs, fn) {
 }
 
 async function getJson(url) {
-  const r = await fetch(url, { headers: HEADERS });
+  const r = await fetchRetry(url, { headers: HEADERS });
   if (!r.ok) throw Object.assign(new Error(`ESPN ${r.status}: ${url}`), { status: 502 });
   return r.json();
 }

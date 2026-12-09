@@ -1,6 +1,7 @@
 // Draft pool from ESPN Fantasy's public player data: season projections, the
 // category (ROTO) ranking, ADP and injury status. No login required — this is
 // the fallback while Yahoo's Fantasy API is gated behind its approval program.
+import { fetchRetry } from './net.js';
 const PLAYERS = season => `https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/${season}/segments/0/leaguedefaults/1?view=kona_player_info`;
 const TEAMS = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams';
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (HoopIntel)', Accept: 'application/json' };
@@ -18,7 +19,7 @@ export const espnSeason = (d = new Date()) => (d.getUTCMonth() >= 7 ? d.getUTCFu
 
 async function teamMap() {
   try {
-    const r = await fetch(TEAMS, { headers: HEADERS });
+    const r = await fetchRetry(TEAMS, { headers: HEADERS });
     const j = await r.json();
     const teams = j.sports?.[0]?.leagues?.[0]?.teams || [];
     return Object.fromEntries(teams.map(({ team }) => [String(team.id), ESPN_TO_NBA[team.abbreviation] || team.abbreviation]));
@@ -117,7 +118,7 @@ export async function loadPool(req) {
     },
   };
   const [r, teams] = await Promise.all([
-    fetch(PLAYERS(season), { headers: { ...HEADERS, 'X-Fantasy-Filter': JSON.stringify(filter) } }),
+    fetchRetry(PLAYERS(season), { headers: { ...HEADERS, 'X-Fantasy-Filter': JSON.stringify(filter) } }),
     teamMap(),
   ]);
   if (!r.ok) throw Object.assign(new Error(`ESPN fantasy ${r.status}`), { status: 502 });

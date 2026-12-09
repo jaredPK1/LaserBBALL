@@ -1,4 +1,5 @@
 // Yahoo OAuth 2.0 + Fantasy API client, plus helpers for Yahoo's awkward JSON.
+import { fetchRetry } from './net.js';
 import crypto from 'node:crypto';
 import { loadSession, saveSession, clearSession, setCookie, parseCookies, seal, unseal } from './session.js';
 import { storeConfigured, getJson, setJson } from './store.js';
@@ -62,7 +63,7 @@ export function authRedirect(req, res) {
 
 async function tokenRequest(req, body) {
   const { id, secret } = clientCreds();
-  const r = await fetch(TOKEN_URL, {
+  const r = await fetchRetry(TOKEN_URL, {
     method: 'POST',
     headers: {
       Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`,
@@ -192,7 +193,7 @@ export async function yget(req, res, path) {
   const url = `${API}${path}${path.includes('?') ? '&' : '?'}format=json`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await accessToken(req, res, attempt > 0);
-    const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const r = await fetchRetry(url, { headers: { Authorization: `Bearer ${token}` } });
     if (r.status === 401 && attempt === 0) continue;
     const text = await r.text();
     if (!r.ok) {
@@ -207,7 +208,7 @@ export async function yget(req, res, path) {
 export async function yput(req, res, path, xml) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await accessToken(req, res, attempt > 0);
-    const r = await fetch(`${API}${path}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/xml' }, body: xml });
+    const r = await fetchRetry(`${API}${path}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/xml' }, body: xml });
     if (r.status === 401 && attempt === 0) continue;
     const text = await r.text();
     if (!r.ok) throw Object.assign(new Error(`Yahoo API ${r.status} on ${path}: ${text.slice(0, 300)}`), { status: 502 });
@@ -360,7 +361,7 @@ export async function debugYahoo(req, res) {
   for (const p of paths) {
     try {
       const token = await accessToken(req, res);
-      const r = await fetch(`${API}${p}?format=json`, { headers: { Authorization: `Bearer ${token}` } });
+      const r = await fetchRetry(`${API}${p}?format=json`, { headers: { Authorization: `Bearer ${token}` } });
       const text = await r.text();
       let desc = '';
       try { desc = JSON.parse(text).error?.description || ''; } catch { desc = text.slice(0, 120); }

@@ -1,6 +1,7 @@
 // Tiny key-value store on a Supabase table (PostgREST, no SDK needed).
 // Table public.laserbball_draft_sync(key text primary key, doc jsonb, updated_at) with RLS
 // on and no policies, so only the server's secret key can read or write it.
+import { fetchRetry } from './net.js';
 const url = () => (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const secret = () => process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const TABLE = 'laserbball_draft_sync';
@@ -13,7 +14,7 @@ async function rest(path, opts = {}) {
   const headers = { apikey: key, 'Content-Type': 'application/json', ...opts.headers };
   // Legacy service_role keys are JWTs and also go in Authorization; new sb_secret_ keys don't
   if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
-  const r = await fetch(`${url()}/rest/v1/${path}`, { ...opts, headers });
+  const r = await fetchRetry(`${url()}/rest/v1/${path}`, { ...opts, headers });
   const text = await r.text();
   if (!r.ok) {
     let msg = String(r.status);

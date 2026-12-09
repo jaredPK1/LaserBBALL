@@ -1,6 +1,7 @@
 // Expected return dates from ESPN's public NBA injury report, and how a
 // returning player is projected: return dates slip, and players usually come
 // back on a minutes limit for a few games.
+import { fetchRetry } from './net.js';
 import { normName } from './nba.js';
 
 const URL = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries';
@@ -34,7 +35,7 @@ let cache = null;
 export async function injuryReport() {
   if (cache && Date.now() - cache.t < 30 * 60_000) return cache.v;
   try {
-    const r = await fetch(URL, { headers: HEADERS });
+    const r = await fetchRetry(URL, { headers: HEADERS });
     if (!r.ok) throw new Error(`ESPN injuries ${r.status}`);
     const v = parseInjuries(await r.json());
     cache = { t: Date.now(), v };

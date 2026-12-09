@@ -2,6 +2,7 @@
 // tomorrow's moves to a channel in your own server. The webhook URL works like
 // a password, so it's kept encrypted in the store (or in DISCORD_WEBHOOK_URL)
 // and never sent back to the browser.
+import { fetchRetry } from './net.js';
 import { isAuthed } from './yahoo.js';
 import { seal, unseal } from './session.js';
 import { storeConfigured, getJson, setJson } from './store.js';
@@ -25,7 +26,7 @@ export async function notify({ title, message, click, embeds, channel = 'me' }) 
   if (!url) return { sent: false, reason: 'Discord isn’t connected yet' };
   const list = (embeds || [{ title, description: message, ...(click ? { url: click } : {}) }])
     .map(e => ({ ...e, description: e.description ? String(e.description).slice(0, 4000) : undefined }));
-  const r = await fetch(url, {
+  const r = await fetchRetry(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: channel === 'league' ? 'The Morning Whistle' : 'LaserBBALL', embeds: list.slice(0, 10) }),
@@ -35,7 +36,7 @@ export async function notify({ title, message, click, embeds, channel = 'me' }) 
 
 // Post straight to a given webhook (league-mates' private channels)
 export async function postWebhook(url, embeds, username = 'LaserBBALL Intel') {
-  const r = await fetch(url, {
+  const r = await fetchRetry(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, embeds: embeds.slice(0, 10).map(e => ({ ...e, description: e.description ? String(e.description).slice(0, 4000) : undefined })) }),
